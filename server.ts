@@ -3,12 +3,15 @@ import express from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { WebSocketServer } from 'ws';
-import { GoogleGenAI, Modality, Type } from '@google/genai';
+import { GoogleGenAI, Modality, Type, ThinkingLevel } from '@google/genai';
 import { createServer } from 'http';
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import fs_node from 'fs';
 import { fileURLToPath } from 'url';
+
+const TEXT_MODEL_LIGHT = 'gemini-3.5-flash-lite';
+const TEXT_MODEL_DEEP = 'gemini-3.8-flash';
 
 let projectId = 'personal-hub-492517';
 try {
@@ -244,9 +247,10 @@ async function startServer() {
       }
 
       const response = await withRetry(() => getGenAI().models.generateContent({
-        model: 'gemini-2.5-flash',
+        model: TEXT_MODEL_DEEP,
         contents: JSON.stringify(insightData),
         config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
           systemInstruction: `You are an expert AI psychological analyst. You receive a structured "Layered Insights" data object (which synthesizes multiple previous reports into surface, underlying, and scenario-based insights).
 Convert this layered insight synthesis into a unified, concise executive summary format matching the required REPORT_SCHEMA.
 - For MBTI and Big Five, use your best estimation based on the overall tone of the layered insights.
@@ -273,9 +277,10 @@ Convert this layered insight synthesis into a unified, concise executive summary
       }
 
       const response = await withRetry(() => getGenAI().models.generateContent({
-        model: 'gemini-2.5-flash',
+        model: TEXT_MODEL_DEEP,
         contents: JSON.stringify(reports),
         config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
           systemInstruction: `You are an expert analytical psychology AI. Your task is to provide 'Layered Insights' based on the user's historical personality reports and journal interactions. Layered insights provide a more comprehensive understanding of complex issues and situations by looking beyond the surface level to uncover underlying patterns and connections.
           
           Analyze data from multiple sources, identify patterns, and generate potential scenarios. Help the user gain a deeper understanding of their underlying patterns across different perspectives, options, and behaviors to make informed decisions.
@@ -323,13 +328,14 @@ Convert this layered insight synthesis into a unified, concise executive summary
         : `Analyze this historical dataset as a single, large corpus of psychological and behavioral data for the primary user.`;
 
       const response = await withRetry(() => getGenAI().models.generateContent({
-        model: 'gemini-2.5-flash',
+        model: TEXT_MODEL_DEEP,
         contents: `I have imported a CSV file named "${filename}" containing historical behavioral data, journal entries, or mood logs.
 Here is the JSON representation of up to 150 rows of this data:
 ${csvContent}
 
 ${subjectInstruction} Produce a comprehensive, synthesis profile mimicking a psych analysis, detailing overarching patterns, their MBTI indication, Big Five metrics, communication style based on text fields (if present), and any recurring strategies they might need. Make it sound like a long-term "Historical Data Synthesis Profile".`,
         config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
           systemInstruction: `You are an expert AI psychological analyst. You receive structured historical data (like bulk journal entries). Synthesize a holistic psychological evaluation.
           Respond with JSON matching the required schema. Ensure the 'summary' explicitly mentions this is a synthesis of historical imported data.`,
           responseMimeType: 'application/json',
@@ -353,9 +359,10 @@ ${subjectInstruction} Produce a comprehensive, synthesis profile mimicking a psy
       }
 
       const response = await withRetry(() => getGenAI().models.generateContent({
-        model: 'gemini-2.5-flash',
+        model: TEXT_MODEL_LIGHT,
         contents: JSON.stringify({ moonPhase, moodScore, recentSentiment }),
         config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           systemInstruction: `You are a reflective counselor and symbolic analyst for the Aura application. Your task is to construct a daily reflection payload by synthesizing two distinct input vectors:
 1. Passive Symbolic Data: The current Moon Phase (e.g., New Moon, Waxing Gibbous, Full Moon, Waning Crescent).
 2. Active Psychological Data (Optional): The user's recent psychological readiness score (0–100) and sentiment summary.
@@ -405,9 +412,10 @@ Return JSON matching the schema:
         : `Determine who the "Primary Subject" is and focus your analysis solely on them.`;
 
       const response = await withRetry(() => getGenAI().models.generateContent({
-        model: 'gemini-2.5-flash',
+        model: TEXT_MODEL_DEEP,
         contents: text,
         config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
           systemInstruction: `You are a highly perceptive personality analyzer. Your goal is to analyze the user's provided text to assess personality. 
           
 CRITICAL INSTRUCTION FOR UNLABELED CHATS: If the input consists of newline-separated sentences that appear to be an unlabeled back-and-forth conversation (e.g. pasted text messages without names), you must carefully untangle the speakers using context, tone, and conversational turn-taking. Account for "double-texting" (multiple consecutive messages from the same person) by evaluating semantic continuity and logical flow (e.g. answering a question vs asking one). ${subjectInstruction}
@@ -437,11 +445,12 @@ You MUST respond with JSON matching the required schema.`,
       }
 
       const response = await withRetry(() => getGenAI().models.generateContent({
-        model: 'gemini-2.5-flash',
+        model: TEXT_MODEL_DEEP,
         contents: `Compare these two personality reports:
 Report 1 (Baseline): ${JSON.stringify(report1)}
 Report 2 (Comparison): ${JSON.stringify(report2)}`,
         config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
           systemInstruction: 'You are an expert psychological analyst. Compare the provided baseline report and the comparison report. Identify the key differences in their Big Five traits, readiness score, and overall sentiment or communication style. Explain what these shifts mean in practical terms (e.g., "A drop in extroversion might mean you are currently recharging or feeling socially drained."). Provide a concise, insightful summary of the evolution or differences between the two snapshots.',
           responseMimeType: 'application/json',
           responseSchema: {
@@ -481,9 +490,10 @@ Report 2 (Comparison): ${JSON.stringify(report2)}`,
       }
 
       const response = await withRetry(() => getGenAI().models.generateContent({
-        model: 'gemini-2.5-flash',
+        model: TEXT_MODEL_LIGHT,
         contents: JSON.stringify(profile),
         config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           systemInstruction: 'You are a thoughtful psychology and journaling assistant. Based on the provided personality profile (MBTI, Big Five, and traits), generate 3 to 5 highly personalized journal prompts. The prompts should help the user reflect on their specific traits, leverage their strengths, or explore areas for growth.',
           responseMimeType: 'application/json',
           responseSchema: {
@@ -523,9 +533,10 @@ Report 2 (Comparison): ${JSON.stringify(report2)}`,
       }
 
       const response = await withRetry(() => getGenAI().models.generateContent({
-        model: 'gemini-2.5-flash',
+        model: TEXT_MODEL_LIGHT,
         contents: JSON.stringify(profile),
         config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           systemInstruction: 'You are a behavioral strategist. Based on the provided personality profile (MBTI, Big Five, and traits), generate specific, highly practical strategies for how this person can leverage their precise traits to their advantage in different common situations, such as conversations, decision making, conflict resolution, and stress management. Lean into their positive attributes.',
           responseMimeType: 'application/json',
           responseSchema: {
@@ -627,9 +638,12 @@ CRITICAL COMMUNICATION RULES (AVOID REPETITION):
       contents.push({ role: 'user', parts: [{ text: message }] });
 
       const response = await withRetry(() => getGenAI().models.generateContent({
-        model: 'gemini-2.5-flash',
+        model: TEXT_MODEL_LIGHT,
         contents,
-        config: { systemInstruction }
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          systemInstruction
+        }
       }));
 
       res.json({ 
@@ -688,9 +702,12 @@ CRITICAL INSTRUCTIONS TO AVOID REPETITION & ADAPTIVE QUESTIONING:
       contents.push({ role: 'user', parts: [{ text: message }] });
 
       const response = await withRetry(() => getGenAI().models.generateContent({
-        model: 'gemini-2.5-flash',
+        model: TEXT_MODEL_LIGHT,
         contents,
-        config: { systemInstruction }
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          systemInstruction
+        }
       }));
 
       res.json({ reply: response.text });
@@ -723,9 +740,12 @@ Do not use overly clinical jargon unless you are briefly explaining a term like 
       contents.push({ role: 'user', parts: [{ text: message }] });
 
       const response = await withRetry(() => getGenAI().models.generateContent({
-        model: 'gemini-2.5-flash',
+        model: TEXT_MODEL_LIGHT,
         contents,
-        config: { systemInstruction }
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          systemInstruction
+        }
       }));
 
       res.json({ reply: response.text });
