@@ -51,11 +51,62 @@ export function useLiveAudio() {
   const streamRef = useRef<MediaStream | null>(null);
 
   const nextStartTimeRef = useRef<number>(0);
+  const pendingReportRef = useRef<any>(null);
+  const isFinishingRef = useRef<boolean>(false);
+  const reportReleasedRef = useRef<boolean>(false);
+  const releaseTimerRef = useRef<number | null>(null);
+  const safetyTimerRef = useRef<number | null>(null);
   
   const analyserRef = useRef<AnalyserNode | null>(null);
   const animationFrameRef = useRef<number>(0);
 
+  const clearFinishingTimers = useCallback(() => {
+    if (releaseTimerRef.current !== null) {
+      window.clearTimeout(releaseTimerRef.current);
+      releaseTimerRef.current = null;
+    }
+    if (safetyTimerRef.current !== null) {
+      window.clearTimeout(safetyTimerRef.current);
+      safetyTimerRef.current = null;
+    }
+  }, []);
+
+  const releasePendingReport = useCallback(() => {
+    if (reportReleasedRef.current || !pendingReportRef.current) return;
+    reportReleasedRef.current = true;
+    const finalReport = pendingReportRef.current;
+    pendingReportRef.current = null;
+    isFinishingRef.current = false;
+    clearFinishingTimers();
+    setIsSpeaking(false);
+    setReport(finalReport);
+  }, [clearFinishingTimers]);
+
+  const scheduleReportRelease = useCallback(() => {
+    if (!isFinishingRef.current || reportReleasedRef.current || !pendingReportRef.current) return;
+    if (releaseTimerRef.current !== null) {
+      window.clearTimeout(releaseTimerRef.current);
+      releaseTimerRef.current = null;
+    }
+    const audioCtx = audioCtxRef.current;
+    if (!audioCtx) return;
+
+    const remainingSec = (nextStartTimeRef.current + 0.6) - audioCtx.currentTime;
+    if (remainingSec <= 0) {
+      releasePendingReport();
+    } else {
+      releaseTimerRef.current = window.setTimeout(() => {
+        releaseTimerRef.current = null;
+        scheduleReportRelease();
+      }, Math.ceil(remainingSec * 1000));
+    }
+  }, [releasePendingReport]);
+
   const disconnect = useCallback(() => {
+    clearFinishingTimers();
+    pendingReportRef.current = null;
+    isFinishingRef.current = false;
+    reportReleasedRef.current = false;
     if (wsRef.current) {
       wsRef.current.close();
       wsRef.current = null;
@@ -80,7 +131,7 @@ export function useLiveAudio() {
     setIsConnected(false);
     setIsSpeaking(false);
     setUserIsSpeaking(false);
-  }, []);
+  }, [clearFinishingTimers]);
 
   const connect = useCallback(async () => {
     disconnect();
@@ -116,7 +167,7 @@ export function useLiveAudio() {
       wsRef.current = ws;
 
       processor.onaudioprocess = (e) => {
-        if (ws.readyState === WebSocket.OPEN) {
+        if (!isFinishingRef.current && ws.readyState === WebSocket.OPEN) {
           const inputData = e.inputBuffer.getChannelData(0);
           const base64 = float32ArrayToBase64(inputData);
           ws.send(JSON.stringify({ type: 'audio', audio: base64 }));
@@ -125,12 +176,16 @@ export function useLiveAudio() {
 
       const checkVolume = () => {
         if (!analyserRef.current) return;
-        const dataArray = new Uint8Array(analyserRef.current.frequencyBinCount);
-        analyserRef.current.getByteFrequencyData(dataArray);
-        const sum = dataArray.reduce((a, b) => a + b, 0);
-        const average = sum / dataArray.length;
-        
-        setUserIsSpeaking(average > 10);
+        if (isFinishingRef.current) {
+          setUserIsSpeaking(false);
+        } else {
+          const dataArray = new Uint8Array(analyserRef.current.frequencyBinCount);
+          analyserRef.current.getByteFrequencyData(dataArray);
+          const sum = dataArray.reduce((a, b) => a + b, 0);
+          const average = sum / dataArray.length;
+          
+          setUserIsSpeaking(average > 10);
+        }
         animationFrameRef.current = requestAnimationFrame(checkVolume);
       };
       checkVolume();
@@ -158,14 +213,26 @@ export function useLiveAudio() {
             setIsError(true);
             disconnect();
           } else if (msg.type === 'interrupted') {
-             nextStartTimeRef.current = audioCtx.currentTime;
-             setIsSpeaking(false);
+            if (!isFinishingRef.current) {
+              nextStartTimeRef.current = audioCtx.currentTime;
+              setIsSpeaking(false);
+            }
           } else if (msg.type === 'audio' && msg.audio) {
             const float32Data = base64ToFloat32Array(msg.audio);
             playAudioChunk(float32Data);
+            if (isFinishingRef.current) {
+              scheduleReportRelease();
+            }
           } else if (msg.type === 'analysis_complete') {
-            setReport(msg.report);
-            setIsSpeaking(false);
+            if (isFinishingRef.current || reportReleasedRef.current || !msg.report) return;
+            pendingReportRef.current = msg.report;
+            isFinishingRef.current = true;
+            setUserIsSpeaking(false);
+            safetyTimerRef.current = window.setTimeout(() => {
+              safetyTimerRef.current = null;
+              releasePendingReport();
+            }, 30000);
+            scheduleReportRelease();
           }
         } catch (err) {
           console.error('Error parsing WS message', err);
@@ -203,7 +270,7 @@ export function useLiveAudio() {
       setIsError(true);
       disconnect();
     }
-  }, [disconnect]);
+  }, [disconnect, releasePendingReport, scheduleReportRelease]);
 
   return {
     isConnected,
